@@ -9,11 +9,12 @@ from huggingface_hub import hf_hub_download
 from skimage.feature import hog, graycomatrix, graycoprops
 
 
-# Hugging Face model repository
+# ==================================================
+# CONFIGURATION
+# ==================================================
+
 MODEL_REPO_ID = "syedtasneem/renal-ct-classification-project"
 
-
-# Page setup
 st.set_page_config(
     page_title="Concordant Intelligence for Renal Imaging",
     page_icon="🩺",
@@ -21,12 +22,13 @@ st.set_page_config(
 )
 
 
-# ------------------------------------------------
-# CUSTOM STYLING
-# ------------------------------------------------
+# ==================================================
+# CUSTOM CSS
+# ==================================================
 
 st.markdown("""
 <style>
+
 .stApp {
     background: linear-gradient(135deg, #f4f8ff 0%, #eefaf7 100%);
     color: #172b4d;
@@ -35,7 +37,7 @@ st.markdown("""
 .block-container {
     padding-top: 2rem;
     padding-bottom: 3rem;
-    max-width: 1150px;
+    max-width: 1250px;
 }
 
 .hero {
@@ -72,11 +74,6 @@ div[data-testid="stFileUploader"] {
     border: 2px dashed #78b9bd;
     border-radius: 16px;
     padding: 16px;
-}
-
-div[data-testid="stFileUploader"] section {
-    background: #f5fbfb;
-    border-radius: 12px;
 }
 
 div[data-testid="stMetric"] {
@@ -119,13 +116,6 @@ div[data-testid="stImage"] img {
     margin-top: 10px;
 }
 
-div.stButton > button {
-    background: linear-gradient(100deg, #087e8b, #14a38b);
-    color: white;
-    border: none;
-    border-radius: 10px;
-}
-
 footer {
     visibility: hidden;
 }
@@ -133,60 +123,58 @@ footer {
 #MainMenu {
     visibility: hidden;
 }
+
 </style>
 """, unsafe_allow_html=True)
 
 
-# ------------------------------------------------
-# LOAD ALL THREE MODELS FROM HUGGING FACE
-# ------------------------------------------------
+# ==================================================
+# LOAD TRAINED MODELS
+# ==================================================
 
 @st.cache_resource(show_spinner="Downloading trained models...")
 def load_models():
 
-    # Original SVM
     svm_path = hf_hub_download(
         repo_id=MODEL_REPO_ID,
         filename="svm_hog_glcm_model.pkl",
         repo_type="model"
     )
 
-    # Random Forest
     rf_path = hf_hub_download(
         repo_id=MODEL_REPO_ID,
         filename="random_forest_hog_glcm_model.pkl",
         repo_type="model"
     )
 
-    # Calibrated SVM for probability estimation
     probability_path = hf_hub_download(
         repo_id=MODEL_REPO_ID,
         filename="svm_probability.pkl",
         repo_type="model"
     )
 
-    # Load original SVM
     with open(svm_path, "rb") as file:
         svm_model = pickle.load(file)
 
-    # Load Random Forest
     with open(rf_path, "rb") as file:
         rf_model = pickle.load(file)
 
-    # Load calibrated SVM
     with open(probability_path, "rb") as file:
         svm_probability_model = pickle.load(file)
 
     return svm_model, rf_model, svm_probability_model
 
 
-# ------------------------------------------------
-# IMAGE FEATURE EXTRACTION
-# ------------------------------------------------
+# ==================================================
+# FEATURE EXTRACTION
+# ==================================================
 
 def extract_features(image_bytes):
 
-    encoded = np.frombuffer(image_bytes, dtype=np.uint8)
+    encoded = np.frombuffer(
+        image_bytes,
+        dtype=np.uint8
+    )
 
     image = cv2.imdecode(
         encoded,
@@ -194,18 +182,28 @@ def extract_features(image_bytes):
     )
 
     if image is None:
-        raise ValueError("Unable to read this image.")
+        raise ValueError("Unable to read this CT image.")
 
-    image = cv2.resize(image, (128, 128))
+    # Preserve original image dimensions
+    original_preview = cv2.cvtColor(
+        image.copy(),
+        cv2.COLOR_BGR2RGB
+    )
+
+    # Resize for feature extraction
+    resized_image = cv2.resize(
+        image,
+        (128, 128)
+    )
 
     gray = cv2.cvtColor(
-        image,
+        resized_image,
         cv2.COLOR_BGR2GRAY
     )
 
     normalized = gray.astype(np.float32) / 255.0
 
-    # HOG features
+    # HOG feature extraction
     hog_features = hog(
         normalized,
         orientations=9,
@@ -214,8 +212,10 @@ def extract_features(image_bytes):
         block_norm="L2-Hys"
     )
 
-    # GLCM features
-    gray_uint8 = (normalized * 255).astype(np.uint8)
+    # GLCM feature extraction
+    gray_uint8 = (
+        normalized * 255
+    ).astype(np.uint8)
 
     glcm = graycomatrix(
         gray_uint8,
@@ -233,22 +233,17 @@ def extract_features(image_bytes):
         graycoprops(glcm, "correlation")[0, 0]
     ], dtype=np.float64)
 
-    # Feature fusion
+    # HOG + GLCM feature fusion
     features = np.concatenate(
         [hog_features, glcm_features]
     ).reshape(1, -1)
 
-    preview = cv2.cvtColor(
-        image,
-        cv2.COLOR_BGR2RGB
-    )
-
-    return features, preview
+    return features, original_preview
 
 
-# ------------------------------------------------
+# ==================================================
 # HEADER
-# ------------------------------------------------
+# ==================================================
 
 st.markdown("""
 <div class="hero">
@@ -262,9 +257,9 @@ st.write(
 )
 
 
-# ------------------------------------------------
-# LOAD TRAINED MODELS
-# ------------------------------------------------
+# ==================================================
+# LOAD MODELS
+# ==================================================
 
 try:
 
@@ -278,13 +273,12 @@ except Exception as error:
     )
 
     st.exception(error)
-
     st.stop()
 
 
-# ------------------------------------------------
+# ==================================================
 # IMAGE UPLOAD
-# ------------------------------------------------
+# ==================================================
 
 uploaded_image = st.file_uploader(
     "📤 Upload a kidney CT image",
@@ -296,25 +290,14 @@ if uploaded_image is not None:
 
     try:
 
-        features, preview = extract_features(
+        # Extract features and preserve original image
+        features, original_preview = extract_features(
             uploaded_image.getvalue()
         )
 
-        # Display uploaded image
-        st.markdown(
-            '<div class="section-heading">🖼️ Uploaded Image</div>',
-            unsafe_allow_html=True
-        )
-
-        st.image(
-            preview,
-            caption="Uploaded CT Image",
-            width=360
-        )
-
-        # ------------------------------------------------
-        # CHECK FEATURE COMPATIBILITY
-        # ------------------------------------------------
+        # ------------------------------------------
+        # FEATURE COMPATIBILITY
+        # ------------------------------------------
 
         expected_features = getattr(
             svm_model,
@@ -328,36 +311,36 @@ if uploaded_image is not None:
         ):
 
             st.error(
-                "The image features do not match the trained model. "
-                "Please check the model and image-processing settings."
+                "Image features do not match the trained model. "
+                "Check the preprocessing configuration."
             )
 
             st.stop()
 
-        # ------------------------------------------------
-        # PREDICTIONS
-        # ------------------------------------------------
+        # ------------------------------------------
+        # MODEL PREDICTIONS
+        # ------------------------------------------
 
-        # Original SVM prediction
-        svm_prediction = svm_model.predict(features)[0]
-
-        # Random Forest prediction
-        rf_prediction = rf_model.predict(features)[0]
-
-        # ------------------------------------------------
-        # CONFIDENCE SCORE CALCULATION
-        # ------------------------------------------------
-
-        # Calibrated SVM probability estimate
-        svm_probabilities = svm_probability_model.predict_proba(
+        svm_prediction = svm_model.predict(
             features
         )[0]
+
+        rf_prediction = rf_model.predict(
+            features
+        )[0]
+
+        # ------------------------------------------
+        # CONFIDENCE SCORES
+        # ------------------------------------------
+
+        svm_probabilities = (
+            svm_probability_model.predict_proba(features)[0]
+        )
 
         svm_confidence = (
             np.max(svm_probabilities) * 100
         )
 
-        # Random Forest probability estimate
         rf_confidence = None
 
         if hasattr(rf_model, "predict_proba"):
@@ -370,9 +353,142 @@ if uploaded_image is not None:
                 np.max(rf_probabilities) * 100
             )
 
-        # ------------------------------------------------
-        # PREDICTION RESULTS
-        # ------------------------------------------------
+        # ==================================================
+        # 1. CT IMAGE COMPARISON - FIRST SECTION
+        # ==================================================
+
+        st.markdown(
+            '<div class="section-heading">🖼️ CT Image Comparison</div>',
+            unsafe_allow_html=True
+        )
+
+        if svm_prediction == rf_prediction:
+
+            prediction_key = str(
+                svm_prediction
+            ).strip().lower()
+
+            visualization_files = {
+                "stone": "stone_visualization.png",
+                "renal stone": "stone_visualization.png",
+                "calculus": "stone_visualization.png",
+
+                "cyst": "cyst_visualization.png",
+                "renal cyst": "cyst_visualization.png",
+
+                "tumor": "tumor_visualization.png",
+                "tumour": "tumor_visualization.png",
+                "renal tumor": "tumor_visualization.png",
+                "renal tumour": "tumor_visualization.png"
+            }
+
+            visualization_filename = visualization_files.get(
+                prediction_key
+            )
+
+            visualization_dir = (
+                Path(__file__).parent / "visualizations"
+            )
+
+            visualization_path = None
+
+            if visualization_filename:
+
+                visualization_path = (
+                    visualization_dir / visualization_filename
+                )
+
+            col1, col2 = st.columns(2, gap="medium")
+
+            with col1:
+
+                st.markdown("**Original CT Image**")
+
+                st.image(
+                    original_preview,
+                    caption="Uploaded CT Image",
+                    use_container_width=True
+                )
+
+            with col2:
+
+                if (
+                    visualization_path is not None
+                    and visualization_path.is_file()
+                ):
+
+                    reference_image = cv2.imread(
+                        str(visualization_path)
+                    )
+
+                    if reference_image is not None:
+
+                        reference_image = cv2.cvtColor(
+                            reference_image,
+                            cv2.COLOR_BGR2RGB
+                        )
+
+                        # Match original dimensions
+                        original_height, original_width = (
+                            original_preview.shape[:2]
+                        )
+
+                        reference_image = cv2.resize(
+                            reference_image,
+                            (original_width, original_height),
+                            interpolation=cv2.INTER_AREA
+                        )
+
+                        st.markdown(
+                            "**Highlighted Reference Image**"
+                        )
+
+                        st.image(
+                            reference_image,
+                            caption="Class-specific Visual Reference",
+                            use_container_width=True
+                        )
+
+                    else:
+
+                        st.warning(
+                            "Unable to read the reference image."
+                        )
+
+                elif visualization_filename:
+
+                    st.warning(
+                        f"Missing visualization file: "
+                        f"{visualization_filename}"
+                    )
+
+                else:
+
+                    st.info(
+                        "No class-specific reference image "
+                        "is available for this category."
+                    )
+
+            st.caption(
+                "The highlighted image is an illustrative class-specific "
+                "reference, not an actual Grad-CAM output or verified "
+                "localization in the uploaded CT scan."
+            )
+
+        else:
+
+            # If models disagree, show only original image
+            st.markdown("**Original CT Image**")
+
+            st.image(
+                original_preview,
+                caption="Uploaded CT Image",
+                use_container_width=True
+            )
+
+        # ==================================================
+        # 2. PREDICTION RESULTS
+        # ==================================================
 
         st.markdown(
             '<div class="section-heading">📊 Prediction Results</div>',
@@ -395,9 +511,9 @@ if uploaded_image is not None:
                 value=str(rf_prediction)
             )
 
-        # ------------------------------------------------
-        # CONFIDENCE SCORE DISPLAY
-        # ------------------------------------------------
+        # ==================================================
+        # 3. CONFIDENCE SCORES
+        # ==================================================
 
         st.markdown(
             '<div class="section-heading">📈 Confidence Scores</div>',
@@ -429,9 +545,9 @@ if uploaded_image is not None:
                     value="Unavailable"
                 )
 
-        # ------------------------------------------------
-        # RELIABILITY INDICATOR
-        # ------------------------------------------------
+        # ==================================================
+        # 4. RELIABILITY INDICATOR
+        # ==================================================
 
         st.markdown(
             '<div class="section-heading">✨ Reliability Indicator</div>',
@@ -455,7 +571,8 @@ if uploaded_image is not None:
             st.markdown(f"""
             <div class="reliability-low">
                 <h3>! LOW — Models Disagree</h3>
-                <p>SVM predicts: <strong>{svm_prediction}</strong></p>
+                <p>SVM predicts:
+                <strong>{svm_prediction}</strong></p>
                 <p>Random Forest predicts:
                 <strong>{rf_prediction}</strong></p>
                 <p>The result requires further review.</p>
@@ -465,20 +582,21 @@ if uploaded_image is not None:
     except Exception as error:
 
         st.error(
-            "Prediction failed. Please try another image and "
-            "check that the trained models are compatible."
+            "Prediction failed. Please check the uploaded image "
+            "and model compatibility."
         )
 
         st.exception(error)
 
 
-# ------------------------------------------------
+# ==================================================
 # FOOTER
-# ------------------------------------------------
+# ==================================================
 
 st.markdown("""
 <br>
 <hr style="border: 1px solid #dce9ef;">
+
 <p style="text-align:center; color:#668394; font-size:0.9rem;">
     Concordant Intelligence for Renal Imaging
 </p>
